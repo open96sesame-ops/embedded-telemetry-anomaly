@@ -113,6 +113,41 @@ def detect(ch_name, x):
     return sorted(best.values())
 
 
+def recommend(found) -> list[tuple[str, list[str]]]:
+    """検出した異常の種別から、想定原因と改善策（電気設計の観点）を提示する。"""
+    cats = set()
+    for ch in found:
+        for _idx, typ, _val, _sev in found[ch]:
+            if ch == "vrail":
+                cats.add("voltage")
+            elif ch == "temp" and "固着" not in typ:
+                cats.add("temp")
+            elif ch == "current":
+                cats.add("current")
+            if "固着" in typ:
+                cats.add("stuck")
+    catalog = {
+        "voltage": ("電源電圧の逸脱・サグ", [
+            "原因候補: 電源の電流供給能力/過渡応答不足、デカップリング不足、PDNインピーダンス過大、配線・コネクタのIRドロップ、レギュレータの電流リミット/ブラウンアウト",
+            "対策: バルク/デカップリングコンデンサ増強、レギュレータの電流容量・過渡応答(位相余裕)見直し、配線インピーダンス低減、負荷急変時のスルーレート確認",
+        ]),
+        "temp": ("温度上昇・熱異常", [
+            "原因候補: 放熱不足、過負荷、周囲温度上昇、熱暴走、効率低下による発熱増",
+            "対策: ヒートシンク/エアフロー強化、サーマルスロットリング導入、損失源の効率改善、温度上限での保護動作、熱設計(θja)とディレーティング見直し",
+        ]),
+        "current": ("過電流・電流スパイク", [
+            "原因候補: 突入電流、負荷短絡/フォルト、起動シーケンス不良、容量性負荷の充電",
+            "対策: ソフトスタート/突入電流制限、過電流保護(eFuse/ヒューズ)、短絡保護、負荷投入シーケンスの見直し",
+        ]),
+        "stuck": ("センサ固着・ドロップアウト", [
+            "原因候補: センサ故障、I2C/SPIバスのハング、ファームウェア不具合、配線断",
+            "対策: ウォッチドッグ、センサの定期再初期化、I2Cバスリカバリ(クロックパルス)、値のサニティ/レンジ監視、必要なら冗長化",
+        ]),
+    }
+    order = ["voltage", "temp", "current", "stuck"]
+    return [catalog[c] for c in order if c in cats]
+
+
 def main():
     import sys
     try:                       # Windowsコンソール(cp932)でも絵文字を表示できるように
@@ -176,7 +211,14 @@ def main():
                   for ch in found for a in found[ch] if a[3] == "重大")
     for tm, ch, typ, val in crit[:20]:
         lines.append(f"| {tm:%m-%d %H:%M} | {ch} | {typ} | {val} |")
-    lines += ["", "## グラフ", "", "![異常検知](telemetry_overview.png)", "",
+    recs = recommend(found)
+    if recs:
+        lines += ["", "## 改善提案（想定原因と対策）", ""]
+        for title, bullets in recs:
+            lines.append(f"### {title}")
+            lines += [f"- {b}" for b in bullets]
+            lines.append("")
+    lines += ["## グラフ", "", "![異常検知](telemetry_overview.png)", "",
               "全異常一覧: [out/anomalies.csv](anomalies.csv)", "",
               "---", "*simulate_telemetry() を実機ログCSVの読み込みに差し替えると実運用になります。*"]
     (OUT / "report.md").write_text("\n".join(lines), encoding="utf-8")
